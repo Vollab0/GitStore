@@ -25,7 +25,7 @@ public final class Tests {
     static final List<String> asked = new ArrayList<>();
     static final Map<String, JSONObject> repos = new TreeMap<>();
     static final Map<String, JSONArray> releases = new TreeMap<>();
-    static String site; static int id = 100, limit = 0; static boolean expired; static String posted;
+    static String site; static int id = 100, limit = 0; static boolean expired; static String posted; static int late; static final Map<String, JSONObject> secrets = new TreeMap<>();
 
     public static void main(String[] args) throws Exception {
         notes(); pictures(); states();
@@ -113,6 +113,19 @@ public final class Tests {
         JSONObject made = new JSONObject(posted);
         check(made.getBoolean("private") && made.getBoolean("auto_init") && made.getString("description").equals("Une app à « moi »"), posted);
         try { new GitHub("tok").create("Taken", "", false); check(false, "already there"); } catch (GitHub.Refused e) { check(e.code == 422, "422"); }
+        // its secrets, which only GitHub can open (example made with libsodium)
+        byte[] once = new byte[32]; for (int i = 0; i < 32; i++) once[i] = (byte) i;
+        byte[] lock = java.util.HexFormat.of().parseHex("358072d6365880d1aeea329adf9121383851ed21a28e3b75e965d0d2cd166254");
+        check(GitHub.hex(Seal.seal("Clé secrète".getBytes(StandardCharsets.UTF_8), lock, once)).equals("8f40c5adb68f25624ae5b214ea767a6ec94d829d3d7b5e1ad1ba6f3e2138285fd39cbc52b32342342f3f4675d56bc5a192a8ad705a1775be2bb390cee1"), "sealed box");
+        byte[] store = new byte[600]; store[0] = 0x30;
+        SigningKey key = SigningKey.read("{\"KEYSTORE_BASE64\":\"" + java.util.Base64.getEncoder().encodeToString(store) + "\\n\",\"KEYPASS\":\"abc\"}");
+        check(key != null && SigningKey.read(key.toString()).pass.equals("abc"), "key file");
+        check(SigningKey.read("hello") == null && SigningKey.read("{}") == null && SigningKey.read("{\"KEYSTORE_BASE64\":\"aGk=\",\"KEYPASS\":\"x\"}") == null, "other files");
+        late = 2;
+        new GitHub("tok").addSecrets("Vollab0/Mon-App", key);
+        check(secrets.keySet().toString().equals("[KEYPASS, KEYSTORE_BASE64]") && secrets.get("KEYPASS").getString("key_id").equals("42"), "both secrets: " + secrets.keySet());
+        check(java.util.Base64.getDecoder().decode(secrets.get("KEYPASS").getString("encrypted_value")).length == 48 + 3, "sealed, not readable");
+
         check(GitHub.slug("  Mon App préférée !! ").equals("Mon-App-preferee") && GitHub.slug("Cœur/2.0").equals("Coeur-2.0") && GitHub.slug("🎉").isEmpty() && GitHub.slug("..").isEmpty(), "names: " + GitHub.slug("Cœur/2.0"));
 
         // real answer of GitHub
@@ -182,6 +195,12 @@ public final class Tests {
             if (path.startsWith("/web/") || path.startsWith("/api/asset/")) {
                 if (path.startsWith("/api/asset/") && !known) { send(x, 404, new byte[0]); return; }
                 x.getResponseHeaders().add("Location", cdn + "/dl/" + last); send(x, 302, new byte[0]); return;
+            }
+            if (path.contains("/actions/secrets/")) {
+                if (!known || late-- > 0) { send(x, 404, new byte[0]); return; }
+                if (x.getRequestMethod().equals("PUT")) { secrets.put(last, new JSONObject(new String(x.getRequestBody().readAllBytes(), StandardCharsets.UTF_8))); send(x, 201, new byte[0]); }
+                else send(x, 200, "{\"key_id\":\"42\",\"key\":\"NYBy1jZYgNGu6jKa35EhODhR7SGijjt16WXQ0s0WYlQ=\"}".getBytes());
+                return;
             }
             if (x.getRequestMethod().equals("POST")) {
                 if (!known) { send(x, 404, new byte[0]); return; }

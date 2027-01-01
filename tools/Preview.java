@@ -158,7 +158,7 @@ public final class Preview {
             List<Bitmap> pics = new ArrayList<>();
             File[] f = new File(shots, "pictures").listFiles();
             if (f != null) { Arrays.sort(f); for (File x : f) pics.add(picture(x)); }
-            View v = scene.equals("created") ? s.created("https://github.com/Vollab0/Liste-de-courses") : scene.startsWith("create") ? s.create() : scene.equals("settings") || scene.equals("signed") ? s.settings() : scene.startsWith("app") ? s.app(m.items.get(scene.equals("app2") ? 2 : scene.equals("app3") ? 3 : 1), pics, false) : s.home(scene.equals("updates") || scene.equals("none") ? 2 : 0);
+            View v = scene.startsWith("created") ? s.created("https://github.com/Vollab0/Liste-de-courses", scene.equals("created") ? "ok" : "Ta clé GitHub n'a pas le droit d'ajouter des secrets. Donne-lui « Secrets » (Read and write) avec « All repositories », puis réessaie.") : scene.startsWith("create") ? s.create() : scene.equals("settings") || scene.equals("signed") ? s.settings() : scene.startsWith("app") ? s.app(m.items.get(scene.equals("app2") ? 2 : scene.equals("app3") ? 3 : 1), pics, false) : s.home(scene.equals("updates") || scene.equals("none") ? 2 : 0);
             if (scene.startsWith("film")) { film(c, m, s, pics); return; }
             if (scene.equals("create")) { ((EditText) v.findViewById(R.id.field_name)).setText("Liste de courses"); ((EditText) v.findViewById(R.id.field_about)).setText("Une liste partagée, qui se trie par rayon."); }
             if (!scene.startsWith("pull")) { addView(v, new FrameLayout.LayoutParams(-1, -2)); return; }
@@ -226,7 +226,7 @@ public final class Preview {
 
     static Model model() {
         Model m = new Model();
-        m.sdk = 36; m.version = "1.0.0"; m.checked = System.currentTimeMillis() - 3 * 60_000;
+        m.sdk = 36; m.canSign = scene.equals("signed") || scene.equals("create"); m.version = "1.0.0"; m.checked = System.currentTimeMillis() - 3 * 60_000;
         m.signedIn = !scene.equals("settings") && !scene.equals("createnokey") && !scene.equals("public");
         if (scene.equals("first")) { m.looking = true; m.signedIn = false; m.checked = 0; return m; }
         if (scene.equals("offline")) { m.trouble = "Pas de connexion à GitHub."; return m; }

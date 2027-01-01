@@ -15,16 +15,17 @@ import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
 
-/** Keeps the GitHub token, encrypted with a key that never leaves the phone's secure hardware. */
+/** Keeps the GitHub token and the signing key of the new apps, encrypted with a key that never leaves the phone's secure hardware. */
 final class Vault {
     private static final String ALIAS = "github";
+    static final String TOKEN = "token", SIGNING = "signing";
     private final SharedPreferences prefs;
     Vault(Context c) { prefs = c.getSharedPreferences("vault", Context.MODE_PRIVATE); }
 
-    boolean has() { return prefs.contains("token"); }
+    boolean has(String name) { return prefs.contains(name); }
 
-    String read() {
-        String kept = prefs.getString("token", null);
+    String read(String name) {
+        String kept = prefs.getString(name, null);
         if (kept == null) return null;
         try {
             byte[] all = Base64.decode(kept, Base64.NO_WRAP);
@@ -34,15 +35,15 @@ final class Vault {
         } catch (Exception e) { return null; }
     }
 
-    void write(String token) throws Exception {
-        if (token == null) { prefs.edit().remove("token").apply(); return; }
+    void write(String name, String value) throws Exception {
+        if (value == null) { prefs.edit().remove(name).apply(); return; }
         Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
         c.init(Cipher.ENCRYPT_MODE, key());
-        byte[] iv = c.getIV(), body = c.doFinal(token.getBytes(StandardCharsets.UTF_8)), all = new byte[12 + body.length];
+        byte[] iv = c.getIV(), body = c.doFinal(value.getBytes(StandardCharsets.UTF_8)), all = new byte[12 + body.length];
         if (iv.length != 12) throw new GeneralSecurityException("IV");
         System.arraycopy(iv, 0, all, 0, 12);
         System.arraycopy(body, 0, all, 12, body.length);
-        prefs.edit().putString("token", Base64.encodeToString(all, Base64.NO_WRAP)).apply();
+        prefs.edit().putString(name, Base64.encodeToString(all, Base64.NO_WRAP)).apply();
     }
 
     private static SecretKey key() throws Exception {

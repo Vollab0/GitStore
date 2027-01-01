@@ -35,7 +35,7 @@ final class Screens {
         void refresh(); void settings(); void back(); void open(Item a, View card); void tab(int t); void updateAll();
         void install(Item a); void cancel(Item a); void launch(Item a); void uninstall(Item a); void web(String url);
         void picture(ImageView from, Bitmap b); void saveKey(EditText field, TextView answer); void forgetKey(); void notify(boolean on); void history(Item a);
-        void newApp(); void create(EditText name, EditText about, Pill go, TextView answer, View plan); void copy(String text);
+        void newApp(); void create(EditText name, EditText about, Pill go, TextView answer, View plan); void copy(String text); void importSigning(); void forgetSigning(); void addSecrets(String url);
     }
 
     final Context c;
@@ -394,7 +394,7 @@ final class Screens {
 
     // Settings
 
-    static final String NEW_KEY = "https://github.com/settings/personal-access-tokens/new?name=GitStore&description=Lecture+des+apps&contents=read&expires_in=365";
+    static final String NEW_KEY = "https://github.com/settings/personal-access-tokens/new?name=GitStore&description=Lecture+des+apps&contents=read&secrets=write&expires_in=365";
 
     View settings() {
         LinearLayout page = column(20, 12, 20, 32);
@@ -426,7 +426,7 @@ final class Screens {
             k.addView(out, wide(0, 4));
         } else {
             k.addView(words(m.keyRefused ? "GitHub n'accepte plus ta clé. Crées-en une nouvelle :" : "Pour voir les apps de tes dépôts privés, comme Band 10, il faut une clé GitHub :", 15, false, m.keyRefused ? R.color.bad : R.color.mute), wide(0, 4));
-            String[] steps = {"Ouvre la page de création sur GitHub.", "Dans « Repository access », choisis tes dépôts privés ou « All repositories ».", "Dans les permissions, vérifie « Contents » en lecture seule (Read-only).", "Pour créer des dépôts depuis GitStore, prends « All repositories » et ajoute « Repository creation » (Read and write). Ce droit ne permet pas d'en supprimer.", "Crée la clé, copie-la et colle-la ici."};
+            String[] steps = {"Ouvre la page de création sur GitHub.", "Dans « Repository access », choisis tes dépôts privés ou « All repositories ».", "Dans les permissions, vérifie « Contents » en lecture seule (Read-only).", "Pour créer des dépôts depuis GitStore, choisis « All repositories », vérifie « Secrets » et ajoute « Repository creation », tous deux en Read and write. Aucun des deux ne permet de supprimer un dépôt.", "Crée la clé, copie-la et colle-la ici."};
             for (int i = 0; i < steps.length; i++) {
                 LinearLayout l = row();
                 l.setGravity(Gravity.TOP);
@@ -449,6 +449,22 @@ final class Screens {
             k.addView(save, wide(0, 6));
         }
         page.addView(k, wide(0, 12));
+
+        LinearLayout g = card(null);
+        g.addView(words("Signature des nouvelles apps", 18, true, R.color.text));
+        if (m.canSign) {
+            g.addView(words("Ta clé de signature est en place.", 15, false, R.color.good), wide(0, 4));
+            g.addView(words("Chaque dépôt créé ici reçoit ses secrets tout seul. Garde quand même le fichier de la clé en lieu sûr : c'est ta seule sauvegarde.", 14, false, R.color.mute), wide(0, 2));
+            TextView out = link("Retirer la clé de ce téléphone", v -> host.forgetSigning());
+            out.setTextColor(c.getColor(R.color.bad));
+            g.addView(out, wide(0, 4));
+        } else {
+            g.addView(words("Importe le fichier de ta clé une seule fois : chaque dépôt créé ici recevra ensuite ses secrets tout seul.", 15, false, R.color.mute), wide(0, 4));
+            Pill pick = new Pill(c).look("Importer la clé", false);
+            pick.setOnClickListener(v -> host.importSigning());
+            g.addView(pick, wide(0, 10));
+        }
+        page.addView(key("signing" + m.canSign, g), wide(0, 12));
         TextView v = words("GitStore " + m.version + "\nLes apps viennent des releases de github.com/" + GitHub.OWNER, 13, false, R.color.mute);
         v.setGravity(Gravity.CENTER);
         page.addView(v, wide(0, 22));
@@ -518,6 +534,7 @@ final class Screens {
         ((LinearLayout.LayoutParams) go.getLayoutParams()).topMargin = px(12);
         page.addView(answer, wide(4, 8));
         page.addView(plan, wide(0, 4));
+        if (m.signedIn && !m.keyRefused) page.addView(words(m.canSign ? "Les secrets de signature seront ajoutés au dépôt." : "Sans clé de signature importée dans les réglages, tu devras ajouter les secrets à la main.", 14, false, R.color.mute), wide(4, 6));
         if (!m.signedIn || m.keyRefused) page.addView(words("Sans clé GitHub, la page de création s'ouvre déjà remplie : il reste à appuyer sur « Create repository ». Pour tout faire d'ici, ajoute une clé dans les réglages.", 14, false, R.color.mute), wide(4, 6));
 
         Runnable check = () -> {
@@ -541,7 +558,10 @@ final class Screens {
                 .appendQueryParameter("visibility", m.draftSecret ? "private" : "public").build().toString();
     }
 
-    View created(String url) {
+    /**
+     * @param secrets null if there are none to add, "" while they are on their way, "ok", or what is wrong
+     */
+    View created(String url, String secrets) {
         LinearLayout page = column(20, 12, 20, 32);
         page.addView(round(R.drawable.back, "Retour", v -> host.back()), at(0, 0));
         TextView title = words("C'est créé", 30, true, R.color.text);
@@ -549,6 +569,22 @@ final class Screens {
         page.addView(key("title", title), wide(0, 16));
         page.addView(key("url", words(url.replace("https://", ""), 16, true, R.color.accent)), wide(0, 6));
         page.addView(key("more", words("Ton dépôt est prêt, avec un README. L'app apparaîtra dans GitStore dès sa première release avec un fichier APK.", 15, false, R.color.mute)), wide(0, 10));
+        if (secrets != null) {
+            LinearLayout b = card(null);
+            b.setPadding(px(18), px(14), px(18), px(14));
+            boolean ok = secrets.equals("ok"), busy = secrets.isEmpty();
+            TextView t = words(ok ? "Secrets de signature ajoutés" : busy ? "Ajout des secrets de signature…" : "Secrets non ajoutés", 16, true, ok ? R.color.good : busy ? R.color.text : R.color.bad);
+            t.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+            if (busy) Motion.pulse(t);
+            b.addView(t);
+            if (!ok && !busy) {
+                b.addView(words(secrets, 14, false, R.color.mute), wide(0, 4));
+                Pill again = new Pill(c).look("Réessayer", false);
+                again.setOnClickListener(v -> host.addSecrets(url));
+                b.addView(again, wide(0, 8));
+            }
+            page.addView(key("secrets" + (ok ? 1 : busy ? 0 : 2), b), wide(0, 18));
+        }
         Pill copy = new Pill(c).look("Copier le lien", true), open = new Pill(c).look("Voir sur GitHub", false);
         copy.setOnClickListener(v -> host.copy(url));
         open.setOnClickListener(v -> host.web(url));

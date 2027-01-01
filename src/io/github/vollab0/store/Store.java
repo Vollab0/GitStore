@@ -51,7 +51,8 @@ final class Store {
         catalog = new Catalog(c.getFilesDir(), c.getCacheDir(), Build.SUPPORTED_ABIS, phone);
         model.sdk = Build.VERSION.SDK_INT;
         model.self = c.getPackageName();
-        model.signedIn = vault.has();
+        model.signedIn = vault.has(Vault.TOKEN);
+        model.canSign = signing() != null;
         model.keyRefused = prefs.getBoolean("keyRefused", false);
         model.notify = prefs.getBoolean("notify", true);
         model.checked = catalog.checked;
@@ -91,16 +92,16 @@ final class Store {
             String trouble = null;
             boolean refused = false;
             List<Item> items = null;
-            String token = vault.read();
+            String token = vault.read(Vault.TOKEN);
             try {
                 Catalog.Seen seen = some -> main.post(() -> show(some));
-                try { items = catalog.refresh(new GitHub(token), all, vault.has() && token == null, seen); }
+                try { items = catalog.refresh(new GitHub(token), all, vault.has(Vault.TOKEN) && token == null, seen); }
                 catch (GitHub.Refused e) {
                     if (e.code != 401) throw e;
                     refused = true;
                     items = catalog.refresh(new GitHub(null), all, true, seen);
                 }
-                refused |= vault.has() && token == null;
+                refused |= vault.has(Vault.TOKEN) && token == null;
             } catch (GitHub.Refused e) {
                 trouble = e.retry > 0 ? "GitHub limite les demandes. Réessaie après " + DateFormat.getTimeInstance(DateFormat.SHORT).format(new Date(e.retry)) + "." : "GitHub a répondu par une erreur (" + e.code + ").";
             } catch (IOException e) {
@@ -152,7 +153,7 @@ final class Store {
         if (!apk.exists()) {
             step(w, Model.Step.DOWNLOADING, 0);
             long[] last = {0};
-            new GitHub(vault.read()).download(app, apk, done -> {
+            new GitHub(vault.read(Vault.TOKEN)).download(app, apk, done -> {
                 if (cancelled.contains(app.pkg)) throw new Stop();
                 long now = System.currentTimeMillis();
                 if (now - last[0] > 80) { last[0] = now; step(w, Model.Step.DOWNLOADING, (float) done / app.size); }
@@ -187,7 +188,7 @@ final class Store {
             String wrong = null;
             try {
                 new GitHub(token).list("/user/repos?affiliation=owner");
-                vault.write(token);
+                vault.write(Vault.TOKEN, token);
             } catch (GitHub.Refused e) { wrong = e.code == 401 ? "GitHub ne reconnaît pas cette clé." : "GitHub a refusé (" + e.code + ").";
             } catch (IOException e) { wrong = "Pas de connexion à GitHub.";
             } catch (Exception e) { wrong = "Impossible de garder la clé sur ce téléphone."; }
@@ -201,12 +202,41 @@ final class Store {
 
     interface Created { void done(String url, String wrong, boolean right); }
 
+    private SigningKey signing() { String s = vault.read(Vault.SIGNING); return s == null ? null : SigningKey.read(s); }
+
+    /** Keeps the signing key found in this file. False if there is none in it. */
+    boolean importSigning(String file) {
+        SigningKey k = SigningKey.read(file);
+        if (k == null) return false;
+        try { vault.write(Vault.SIGNING, k.toString()); } catch (Exception e) { Log.w("GitStore", e.getClass().getName()); return false; }
+        return model.canSign = true;
+    }
+
+    void forgetSigning() { try { vault.write(Vault.SIGNING, null); } catch (Exception e) { /* only removes */ } model.canSign = false; }
+
+    /** @param then gets null once both secrets are there, else what is wrong */
+    void addSecrets(String fullName, Consumer<String> then) {
+        asking.execute(() -> {
+            String wrong = null;
+            try {
+                SigningKey k = signing();
+                if (k == null) wrong = "La clé de signature est illisible. Importe-la à nouveau dans les réglages.";
+                else new GitHub(vault.read(Vault.TOKEN)).addSecrets(fullName, k);
+            } catch (GitHub.Refused e) {
+                wrong = e.retry == 0 && (e.code == 401 || e.code == 403 || e.code == 404) ? "Ta clé GitHub n'a pas le droit d'ajouter des secrets. Donne-lui « Secrets » (Read and write) avec « All repositories », puis réessaie." : "GitHub a refusé d'ajouter les secrets (" + e.code + ").";
+            } catch (IOException e) { wrong = "La connexion à GitHub a échoué.";
+            } catch (Exception e) { Log.w("GitStore", e.getClass().getName()); wrong = "Les secrets n'ont pas pu être ajoutés."; }
+            String w = wrong;
+            main.post(() -> then.accept(w));
+        });
+    }
+
     /** @param then gets the address, or what is wrong and whether it is only a matter of rights */
     void create(String name, String about, boolean secret, Created then) {
         asking.execute(() -> {
             String url = null, wrong = null;
             boolean right = false;
-            try { url = new GitHub(vault.read()).create(name, about, secret); }
+            try { url = new GitHub(vault.read(Vault.TOKEN)).create(name, about, secret); }
             catch (GitHub.Refused e) {
                 right = e.retry == 0 && (e.code == 401 || e.code == 403 || e.code == 404);
                 wrong = e.code == 422 ? "GitHub refuse ce nom. Tu as sans doute déjà un dépôt qui s'appelle « " + name + " »."
@@ -222,13 +252,13 @@ final class Store {
     void signOut() {
         asking.execute(() -> {
             try {
-                vault.write(null);
+                vault.write(Vault.TOKEN, null);
                 List<Item> left = catalog.forgetPrivate();
                 main.post(() -> { model.signedIn = model.keyRefused = false; prefs.edit().remove("keyRefused").apply(); show(left); });
             } catch (Exception e) { Log.w("GitStore", e); }
         });
     }
 
-    GitHub github() { return new GitHub(vault.read()); }
+    GitHub github() { return new GitHub(vault.read(Vault.TOKEN)); }
     File cache() { return context.getCacheDir(); }
 }

@@ -21,7 +21,7 @@ what has a newer version, then install or update in one tap. Android 12 or later
 - **Updates**: looked for when the app opens and about four times a day, with a notification. "Tout mettre à jour" does them all.
 - **Checks**: the file must match the SHA-256 given by GitHub, and the key must be the one of the installed version.
 - **Private repositories**: optional, with a GitHub key limited to reading. It is encrypted on the phone and only sent to `api.github.com`.
-- **New app**: creates a GitHub repository (name, description, private or public) without leaving the store.
+- **New app**: creates a GitHub repository (name, description, private or public) without leaving the store, with the secrets its releases are signed with.
 - **The store updates itself** the same way, from the releases of this repository.
 
 ## Building

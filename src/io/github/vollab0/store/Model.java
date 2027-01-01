@@ -19,7 +19,7 @@ final class Model {
     final Map<String, String> errors = new HashMap<>();
     int sdk;
     long checked;
-    boolean looking, signedIn, keyRefused, notify = true, draftSecret = true;
+    boolean looking, signedIn, keyRefused, notify = true, draftSecret = true, canSign;
     String trouble, self = "io.github.vollab0.store", version = "";
 
     State state(Item a) {

@@ -53,11 +53,31 @@ final class GitHub {
     String create(String name, String about, boolean secret) throws IOException, JSONException {
         byte[] body = new org.json.JSONObject().put("name", name).put("description", about.trim().replaceAll("\\s+", " ")).put("private", secret).put("auto_init", true)
                 .toString().getBytes(StandardCharsets.UTF_8);
-        HttpURLConnection c = open(api + "/user/repos", JSON, body);
+        HttpURLConnection c = open(api + "/user/repos", JSON, "POST", body);
         return new org.json.JSONObject(new String(read(c), StandardCharsets.UTF_8)).getString("html_url");
     }
 
-    byte[] get(String url, String accept) throws IOException { return read(open(url, accept, null)); }
+    /** Gives a repository the two secrets its releases are signed with. GitHub never shows them again. */
+    void addSecrets(String fullName, SigningKey key) throws IOException, JSONException {
+        String at = api + "/repos/" + fullName + "/actions/secrets/";
+        org.json.JSONObject lock = null;
+        for (int i = 0; lock == null; i++) {
+            try { lock = new org.json.JSONObject(new String(get(at + "public-key", JSON), StandardCharsets.UTF_8)); }
+            catch (Refused e) { // a repository that was just created may take a moment to be known everywhere
+                if (e.code != 404 || i == 3) throw e;
+                try { Thread.sleep(700L << i); } catch (InterruptedException x) { throw new IOException(x); }
+            }
+        }
+        byte[] to = java.util.Base64.getDecoder().decode(lock.getString("key"));
+        String[][] all = {{"KEYSTORE_BASE64", key.keystore}, {"KEYPASS", key.pass}};
+        for (String[] s : all) {
+            String sealed = java.util.Base64.getEncoder().encodeToString(Seal.seal(s[1].getBytes(StandardCharsets.UTF_8), to));
+            byte[] body = new org.json.JSONObject().put("encrypted_value", sealed).put("key_id", lock.getString("key_id")).toString().getBytes(StandardCharsets.UTF_8);
+            open(at + s[0], JSON, "PUT", body).disconnect();
+        }
+    }
+
+    byte[] get(String url, String accept) throws IOException { return read(open(url, accept, "GET", null)); }
 
     private static byte[] read(HttpURLConnection c) throws IOException {
         try (InputStream in = c.getInputStream()) {
@@ -74,7 +94,7 @@ final class GitHub {
     /** Downloads next to the target and only moves it there once its size and fingerprint are right. */
     void download(Item app, File to, Progress progress) throws IOException {
         File part = File.createTempFile("dl-", ".part", to.getParentFile());
-        HttpURLConnection c = open(app.secret ? app.apiUrl : app.webUrl, BYTES, null);
+        HttpURLConnection c = open(app.secret ? app.apiUrl : app.webUrl, BYTES, "GET", null);
         try {
             MessageDigest sha = MessageDigest.getInstance("SHA-256");
             long done = 0;
@@ -93,7 +113,7 @@ final class GitHub {
         } finally { c.disconnect(); part.delete(); }
     }
 
-    private HttpURLConnection open(String url, String accept, byte[] body) throws IOException {
+    private HttpURLConnection open(String url, String accept, String method, byte[] body) throws IOException {
         for (int hop = 0; hop < 6; hop++) {
             URL u = new URL(url);
             HttpURLConnection c = (HttpURLConnection) u.openConnection();
@@ -106,12 +126,12 @@ final class GitHub {
                 if (token != null) c.setRequestProperty("Authorization", "Bearer " + token);
             }
             if (body != null) {
-                c.setDoOutput(true); c.setRequestMethod("POST"); c.setRequestProperty("Content-Type", "application/json");
+                c.setDoOutput(true); c.setRequestMethod(method); c.setRequestProperty("Content-Type", "application/json");
                 c.setFixedLengthStreamingMode(body.length);
                 try (OutputStream out = c.getOutputStream()) { out.write(body); }
             }
             int code = c.getResponseCode();
-            if (code == 200 || code == 201 && body != null) return c;
+            if (code == 200 || (code == 201 || code == 204) && body != null) return c;
             String next = c.getHeaderField("Location");
             long retry = 0;
             if (code == 403 || code == 429) {

@@ -347,8 +347,9 @@ public final class MainActivity extends Activity implements Screens.Host, Store.
                 if (page == here && here != null) {
                     getSystemService(android.view.inputmethod.InputMethodManager.class).hideSoftInputFromWindow(root.getWindowToken(), 0);
                     here.scrollTo(0, 0);
-                    Motion.swap(here, (ViewGroup) pageScreens.created(url), 1, true);
+                    Motion.swap(here, (ViewGroup) pageScreens.created(url, store.model.canSign ? "" : null), 1, true);
                 } else say("Dépôt créé : " + url.replace("https://", ""));
+                if (store.model.canSign) secrets(url, here);
                 return;
             }
             go.look("Créer le dépôt", true);
@@ -356,6 +357,41 @@ public final class MainActivity extends Activity implements Screens.Host, Store.
             plan.setVisibility(right ? View.VISIBLE : View.GONE);
         });
     }
+
+    private void secrets(String url, ScrollView here) {
+        store.addSecrets(url.replace("https://github.com/", ""), wrong -> {
+            if (page == here && here != null) Motion.swap(here, (ViewGroup) pageScreens.created(url, wrong == null ? "ok" : wrong), 0, true);
+            else if (wrong != null) say("Secrets non ajoutés. " + wrong);
+        });
+    }
+
+    @Override public void addSecrets(String url) {
+        Motion.swap(page, (ViewGroup) pageScreens.created(url, ""), 0, true);
+        secrets(url, page);
+    }
+
+    @Override public void importSigning() {
+        try { startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), 2); }
+        catch (ActivityNotFoundException e) { say("Aucune app ne peut ouvrir de fichier."); }
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        if (request != 2 || result != RESULT_OK || data == null || data.getData() == null) return;
+        String file = "";
+        try (java.io.InputStream in = getContentResolver().openInputStream(data.getData())) {
+            byte[] b = new byte[200_000]; // far more than such a file holds
+            int size = 0;
+            for (int n; size < b.length && (n = in.read(b, size, b.length - size)) > 0; ) size += n;
+            file = new String(b, 0, size, java.nio.charset.StandardCharsets.UTF_8);
+        } catch (java.io.IOException | RuntimeException e) { Log.w("GitStore", e); }
+        if (!store.importSigning(file)) { say("Ce fichier ne contient pas de clé de signature."); return; }
+        say("Clé de signature enregistrée");
+        settingsAgain();
+    }
+
+    @Override public void forgetSigning() { store.forgetSigning(); settingsAgain(); }
+
+    private void settingsAgain() { if (page != null && "settings".equals(form)) Motion.swap(page, (ViewGroup) pageScreens.settings(), 0, false); }
 
     @Override public void copy(String text) {
         getSystemService(android.content.ClipboardManager.class).setPrimaryClip(android.content.ClipData.newPlainText("GitStore", text));
