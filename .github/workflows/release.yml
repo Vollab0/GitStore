@@ -1,0 +1,85 @@
+# Tests every push. Publishes a release when versionName changes in AndroidManifest.xml on main.
+# Repository secrets: KEYSTORE_BASE64 (the signing key in base64) and KEYPASS (its password).
+name: Release
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+
+jobs:
+  tests: # no access to the key
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with: { persist-credentials: false }
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with: { distribution: temurin, java-version: '21' }
+      - run: bash test/run.sh
+
+  version:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    outputs:
+      name: ${{ steps.v.outputs.name }}
+      new: ${{ steps.v.outputs.new }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with: { persist-credentials: false }
+      - id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V=$(grep -oP 'android:versionName="\K[0-9.]+' AndroidManifest.xml)
+          echo "name=$V" >> "$GITHUB_OUTPUT"
+          TAGS=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name')
+          if grep -qxF "v$V" <<< "$TAGS"; then echo "::notice::v$V is already published."; echo "new=false" >> "$GITHUB_OUTPUT"
+          else echo "new=true" >> "$GITHUB_OUTPUT"; fi
+
+  release:
+    needs: [tests, version]
+    if: needs.version.outputs.new == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with: { fetch-depth: 0, persist-credentials: false }
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with: { distribution: temurin, java-version: '21' }
+      - name: Android tools
+        run: |
+          set +o pipefail
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;35.0.1" "platforms;android-36" > /dev/null
+          test -d "$ANDROID_HOME/build-tools/35.0.1" && test -d "$ANDROID_HOME/platforms/android-36"
+      - name: Build and sign
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYPASS: ${{ secrets.KEYPASS }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYPASS" ]; then
+            echo "::error::Add the secrets KEYSTORE_BASE64 and KEYPASS in Settings > Secrets and variables > Actions, then run this again."; exit 1; fi
+          export KEYSTORE="$RUNNER_TEMP/key.jks"
+          trap 'rm -f "$KEYSTORE"' EXIT
+          (umask 077; base64 -di <<< "$KEYSTORE_BASE64" > "$KEYSTORE")
+          unset KEYSTORE_BASE64
+          bash build.sh | tee "$RUNNER_TEMP/signature.txt"
+          # the certificate of the installed app: Android refuses an update signed with another key
+          grep -q 17005813c643b1f14a2415ecf1e1db331195eb2dfca2b895707e0f2e871438ee "$RUNNER_TEMP/signature.txt" || { echo "::error::This is not the original key."; exit 1; }
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ needs.version.outputs.name }}
+        run: |
+          LAST=$(git describe --tags --abbrev=0 2>/dev/null || true)
+          { echo "Download **GitStore.apk** below and open it on your phone (Android 12 or later). Later versions install from the store itself."
+            if [ -n "$LAST" ]; then echo; echo "## Changes since $LAST"; echo; git log --no-merges --format='- %s' "$LAST..HEAD"; fi; } > "$RUNNER_TEMP/notes.md"
+          gh release create "v$V" GitStore.apk --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "GitStore $V" --notes-file "$RUNNER_TEMP/notes.md"
