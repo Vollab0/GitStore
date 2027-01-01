@@ -41,6 +41,7 @@ public final class MainActivity extends Activity implements Screens.Host, Store.
     private Screens homeScreens, pageScreens;
     private FrameLayout root;
     private ScrollView home, page;
+    private Pull pull;
     private View picture;
     private int tab;
     private String openApp;      // package of the app on show
@@ -58,7 +59,8 @@ public final class MainActivity extends Activity implements Screens.Host, Store.
         root = new FrameLayout(this);
         root.setBackgroundColor(getColor(R.color.bg));
         home = scroll();
-        root.addView(home);
+        pull = new Pull(this, home, this::refresh);
+        root.addView(pull);
         setContentView(root);
         if (saved != null) {
             tab = saved.getInt("tab"); openApp = saved.getString("app"); inSettings = saved.getBoolean("settings"); allNotes = saved.getBoolean("notes");
@@ -93,6 +95,7 @@ public final class MainActivity extends Activity implements Screens.Host, Store.
         store.scan();
         store.watch(this);
         draw();
+        pull.busy(store.model.looking);
         resumeWanted();
         if (System.currentTimeMillis() - store.model.checked > Catalog.HOUR / 4) store.refresh(false, null);
     }
@@ -183,7 +186,9 @@ public final class MainActivity extends Activity implements Screens.Host, Store.
     // From the store
 
     @Override public void changed(boolean onlyProgress) {
-        if (onlyProgress) { homeScreens.tick(); pageScreens.tick(); } else draw();
+        if (onlyProgress) { homeScreens.tick(); pageScreens.tick(); return; }
+        draw();
+        pull.busy(store.model.looking);
     }
 
     @Override public void confirm(Intent ask) {

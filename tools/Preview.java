@@ -143,8 +143,33 @@ public final class Preview {
             File[] f = new File(shots, "pictures").listFiles();
             if (f != null) { Arrays.sort(f); for (File x : f) pics.add(picture(x)); }
             View v = scene.equals("settings") || scene.equals("signed") ? s.settings() : scene.startsWith("app") ? s.app(m.items.get(scene.equals("app2") ? 2 : scene.equals("app3") ? 3 : 1), pics, false) : s.home(scene.equals("updates") || scene.equals("none") ? 2 : 0);
-            addView(v, new FrameLayout.LayoutParams(-1, -2));
+            if (!scene.startsWith("pull")) { addView(v, new FrameLayout.LayoutParams(-1, -2)); return; }
+            android.widget.ScrollView scroll = new android.widget.ScrollView(c);
+            scroll.addView(v);
+            pull = new Pull(c, scroll, () -> asked++);
+            addView(pull, new FrameLayout.LayoutParams(-1, 1700));
         }
+
+        Pull pull; int asked; boolean played;
+        /** A real finger on the page: pull holds it, pulled lets go, and two gestures that must do nothing come first. */
+        @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
+            super.onLayout(changed, l, t, r, b);
+            if (pull == null || played) return;
+            played = true;
+            drag(400, 600, 0, 60, true); check(asked == 0, "a short pull does nothing");
+            drag(400, 900, 0, -400, true); check(asked == 0, "scrolling up does nothing");
+            ((View) pull.getChildAt(0)).scrollTo(0, 0);
+            drag(400, 600, 300, 100, true); check(asked == 0, "sideways does nothing");
+            drag(400, 600, 20, 420, scene.equals("pulled")); check(asked == (scene.equals("pulled") ? 1 : 0), "only when let go: " + asked);
+        }
+        void drag(float x, float y, float dx, float dy, boolean letGo) {
+            long now = android.os.SystemClock.uptimeMillis();
+            send(now, android.view.MotionEvent.ACTION_DOWN, x, y);
+            for (int i = 1; i <= 20; i++) send(now, android.view.MotionEvent.ACTION_MOVE, x + dx * i / 20, y + dy * i / 20);
+            if (letGo) send(now, android.view.MotionEvent.ACTION_UP, x + dx, y + dy);
+        }
+        void send(long at, int what, float x, float y) { android.view.MotionEvent e = android.view.MotionEvent.obtain(at, at, what, x, y, 0); pull.dispatchTouchEvent(e); e.recycle(); }
+        static void check(boolean ok, String what) { if (!ok) throw new AssertionError(what); System.out.println("ok: " + what); }
     }
 
     static Model model() {

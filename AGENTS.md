@@ -14,7 +14,7 @@ App Android (Java, sans Gradle ni bibliothèque) qui sert de magasin aux apps du
 
 - Sans Android, testé par `test/run.sh` : `GitHub` (réseau), `Catalog` (cherche, garde dans `catalog.json`, télécharge chaque dernier APK pour le lire), `Notes` (notes de version en texte), `Pictures` (captures du README), `Model` (ce que montrent les écrans, et l'état de chaque app).
 - Android : `Store` relie tout (un fil pour GitHub, un pour installer, le modèle sur le fil principal), `Phone` (apps installées, contenu d'un APK), `Installer` (sessions `PackageInstaller`), `Vault` (clé chiffrée), `CheckJob` (toutes les 6 h, et la notification).
-- Interface : `Screens` construit les pages sans connaître ni réseau ni installation, `MainActivity` les affiche, `Pill` est le bouton qui se remplit.
+- Interface : `Screens` construit les pages sans connaître ni réseau ni installation, `MainActivity` les affiche, `Pill` est le bouton qui se remplit, `Pull` le geste « tirer vers le bas pour vérifier » (les scènes `pull` et `pulled` des aperçus le testent avec un vrai toucher).
 - `tools/preview.sh` dessine les vraies pages sur ordinateur avec layoutlib, la bibliothèque de rendu d'Android.
 
 ## Installation, à savoir
