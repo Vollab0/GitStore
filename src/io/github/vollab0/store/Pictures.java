@@ -27,9 +27,16 @@ final class Pictures {
         return new ArrayList<>(out);
     }
 
-    static List<File> load(GitHub gh, Item app, File cache) throws IOException {
-        File dir = new File(cache, "pictures/" + app.repo + "/" + app.pushed.replaceAll("\\W", ""));
-        File list = new File(dir, "list");
+    private static File dir(Item app, File cache) { return new File(cache, "pictures/" + app.repo + "/" + app.pushed.replaceAll("\\W", "")); }
+
+    /** How many there are, or -1 if it was never looked up. */
+    static int known(Item app, File cache) {
+        try { return Files.readAllLines(new File(dir(app, cache), "list").toPath()).size(); } catch (IOException e) { return -1; }
+    }
+
+    /** Where they are in the repository. */
+    static List<String> list(GitHub gh, Item app, File cache) throws IOException {
+        File dir = dir(app, cache), list = new File(dir, "list");
         if (!list.exists()) {
             File[] old = dir.getParentFile().listFiles();
             if (old != null) for (File d : old) { File[] in = d.listFiles(); if (in != null) for (File f : in) f.delete(); d.delete(); }
@@ -39,20 +46,18 @@ final class Pictures {
             catch (GitHub.Refused e) { if (e.code != 404) throw e; readme = ""; }
             Files.write(list.toPath(), find(readme));
         }
-        List<File> out = new ArrayList<>();
-        int i = 0;
-        for (String path : Files.readAllLines(list.toPath())) {
-            File f = new File(dir, "" + i++);
-            if (!f.exists()) {
-                try {
-                    File part = new File(dir, "part");
-                    Files.write(part.toPath(), file(gh, app, path));
-                    if (!part.renameTo(f)) continue;
-                } catch (GitHub.Refused e) { if (e.code == 404) continue; throw e; }
-            }
-            out.add(f);
-        }
-        return out;
+        return Files.readAllLines(list.toPath());
+    }
+
+    /** One of them, or null if it is missing. */
+    static File one(GitHub gh, Item app, File cache, int number, String path) throws IOException {
+        File f = new File(dir(app, cache), "" + number);
+        if (f.exists()) return f;
+        try {
+            File part = new File(f.getPath() + ".part");
+            Files.write(part.toPath(), file(gh, app, path));
+            return part.renameTo(f) ? f : null;
+        } catch (GitHub.Refused e) { if (e.code == 404) return null; throw e; }
     }
 
     private static byte[] file(GitHub gh, Item app, String path) throws IOException {

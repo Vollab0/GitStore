@@ -14,7 +14,9 @@ App Android (Java, sans Gradle ni bibliothèque) qui sert de magasin aux apps du
 
 - Sans Android, testé par `test/run.sh` : `GitHub` (réseau), `Catalog` (cherche, garde dans `catalog.json`, télécharge chaque dernier APK pour le lire), `Notes` (notes de version en texte), `Pictures` (captures du README), `Model` (ce que montrent les écrans, et l'état de chaque app).
 - Android : `Store` relie tout (un fil pour GitHub, un pour installer, le modèle sur le fil principal), `Phone` (apps installées, contenu d'un APK), `Installer` (sessions `PackageInstaller`), `Vault` (clé chiffrée), `CheckJob` (toutes les 6 h, et la notification).
-- Interface : `Screens` construit les pages sans connaître ni réseau ni installation, `MainActivity` les affiche, `Pill` est le bouton qui se remplit, `Pull` le geste « tirer vers le bas pour vérifier » (les scènes `pull` et `pulled` des aperçus le testent avec un vrai toucher).
+- Interface : `Screens` construit les pages sans connaître ni réseau ni installation, `MainActivity` les affiche, `Pill` est le bouton qui se remplit, `Pull` le geste « tirer vers le bas pour vérifier » (les scènes `pull` et `pulled` des aperçus le testent avec un vrai toucher), `Selector` le choix dont la pastille glisse.
+- Mouvement : une page est toujours reconstruite en entier. `Motion.swap` reconnaît ses blocs par leur étiquette (`Screens.key`, unique dans la page) et les fait glisser, apparaître ou disparaître. **Une animation ne change jamais l'écran final**, et tout s'arrête si Android a « Supprimer les animations ». Les scènes `film…` des aperçus montrent une animation à six moments.
+- Nouvelle app : `Screens.create` et `GitHub.create`. La clé a besoin du droit « Repository creation », qui ne permet pas de supprimer ; sans lui, on ouvre la page de GitHub déjà remplie. Ne pas demander « Administration ».
 - `tools/preview.sh` dessine les vraies pages sur ordinateur avec layoutlib, la bibliothèque de rendu d'Android.
 
 ## Installation, à savoir

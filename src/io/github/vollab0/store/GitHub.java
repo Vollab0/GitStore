@@ -42,8 +42,24 @@ final class GitHub {
         return all;
     }
 
-    byte[] get(String url, String accept) throws IOException {
-        HttpURLConnection c = open(url, accept);
+    /** A repository name made from what was typed: GitHub takes neither spaces nor accents. */
+    static String slug(String typed) {
+        String s = java.text.Normalizer.normalize(typed.trim(), java.text.Normalizer.Form.NFD).replaceAll("\\p{M}+", "").replace("œ", "oe").replace("Œ", "Oe");
+        s = s.replaceAll("[^A-Za-z0-9._-]+", "-").replaceAll("-{2,}", "-").replaceAll("^[-.]+|-+$", "");
+        return s.length() > 100 ? s.substring(0, 100) : s;
+    }
+
+    /** Creates a repository with a README, so that it can be cloned at once. Answers its address. */
+    String create(String name, String about, boolean secret) throws IOException, JSONException {
+        byte[] body = new org.json.JSONObject().put("name", name).put("description", about.trim().replaceAll("\\s+", " ")).put("private", secret).put("auto_init", true)
+                .toString().getBytes(StandardCharsets.UTF_8);
+        HttpURLConnection c = open(api + "/user/repos", JSON, body);
+        return new org.json.JSONObject(new String(read(c), StandardCharsets.UTF_8)).getString("html_url");
+    }
+
+    byte[] get(String url, String accept) throws IOException { return read(open(url, accept, null)); }
+
+    private static byte[] read(HttpURLConnection c) throws IOException {
         try (InputStream in = c.getInputStream()) {
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             byte[] b = new byte[16384];
@@ -58,7 +74,7 @@ final class GitHub {
     /** Downloads next to the target and only moves it there once its size and fingerprint are right. */
     void download(Item app, File to, Progress progress) throws IOException {
         File part = File.createTempFile("dl-", ".part", to.getParentFile());
-        HttpURLConnection c = open(app.secret ? app.apiUrl : app.webUrl, BYTES);
+        HttpURLConnection c = open(app.secret ? app.apiUrl : app.webUrl, BYTES, null);
         try {
             MessageDigest sha = MessageDigest.getInstance("SHA-256");
             long done = 0;
@@ -77,7 +93,7 @@ final class GitHub {
         } finally { c.disconnect(); part.delete(); }
     }
 
-    private HttpURLConnection open(String url, String accept) throws IOException {
+    private HttpURLConnection open(String url, String accept, byte[] body) throws IOException {
         for (int hop = 0; hop < 6; hop++) {
             URL u = new URL(url);
             HttpURLConnection c = (HttpURLConnection) u.openConnection();
@@ -89,8 +105,13 @@ final class GitHub {
                 c.setRequestProperty("X-GitHub-Api-Version", "2022-11-28");
                 if (token != null) c.setRequestProperty("Authorization", "Bearer " + token);
             }
+            if (body != null) {
+                c.setDoOutput(true); c.setRequestMethod("POST"); c.setRequestProperty("Content-Type", "application/json");
+                c.setFixedLengthStreamingMode(body.length);
+                try (OutputStream out = c.getOutputStream()) { out.write(body); }
+            }
             int code = c.getResponseCode();
-            if (code == 200) return c;
+            if (code == 200 || code == 201 && body != null) return c;
             String next = c.getHeaderField("Location");
             long retry = 0;
             if (code == 403 || code == 429) {
@@ -98,7 +119,7 @@ final class GitHub {
                 else if (c.getHeaderField("retry-after") != null) retry = System.currentTimeMillis() + number(c.getHeaderField("retry-after")) * 1000;
             }
             c.disconnect();
-            if (code < 300 || code >= 400 || next == null) throw new Refused(code, retry);
+            if (body != null || code < 300 || code >= 400 || next == null) throw new Refused(code, retry);
             url = new URL(u, next).toString();
             if (u.getProtocol().equals("https") && !url.startsWith("https:")) throw new IOException("Unsafe redirect");
         }

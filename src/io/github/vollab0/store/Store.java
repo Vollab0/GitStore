@@ -199,6 +199,26 @@ final class Store {
         });
     }
 
+    interface Created { void done(String url, String wrong, boolean right); }
+
+    /** @param then gets the address, or what is wrong and whether it is only a matter of rights */
+    void create(String name, String about, boolean secret, Created then) {
+        asking.execute(() -> {
+            String url = null, wrong = null;
+            boolean right = false;
+            try { url = new GitHub(vault.read()).create(name, about, secret); }
+            catch (GitHub.Refused e) {
+                right = e.retry == 0 && (e.code == 401 || e.code == 403 || e.code == 404);
+                wrong = e.code == 422 ? "GitHub refuse ce nom. Tu as sans doute déjà un dépôt qui s'appelle « " + name + " »."
+                        : right ? "Ta clé n'a pas le droit de créer des dépôts. Sur GitHub, donne-lui « Repository creation » (Read and write) avec « All repositories », ou remplace-la dans les réglages. En attendant, tu peux finir sur GitHub :"
+                        : "GitHub a refusé (" + e.code + "). Réessaie dans un moment.";
+            } catch (IOException e) { wrong = "La connexion à GitHub a échoué. Vérifie sur GitHub que le dépôt n'a pas été créé avant de réessayer.";
+            } catch (Exception e) { Log.w("GitStore", e); wrong = "Réponse de GitHub incomprise. Vérifie sur GitHub si le dépôt a été créé."; }
+            String u = url, w = wrong; boolean r = right;
+            main.post(() -> then.done(u, w, r));
+        });
+    }
+
     void signOut() {
         asking.execute(() -> {
             try {

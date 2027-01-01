@@ -25,7 +25,7 @@ public final class Tests {
     static final List<String> asked = new ArrayList<>();
     static final Map<String, JSONObject> repos = new TreeMap<>();
     static final Map<String, JSONArray> releases = new TreeMap<>();
-    static String site; static int id = 100, limit = 0; static boolean expired;
+    static String site; static int id = 100, limit = 0; static boolean expired; static String posted;
 
     public static void main(String[] args) throws Exception {
         notes(); pictures(); states();
@@ -107,6 +107,14 @@ public final class Tests {
         check(c.items().size() == 3, "apps kept after the limit");
         check(c.refresh(new GitHub(null), false, false, i -> {}).size() == 3, "and back to normal");
 
+        // a new repository
+        try { new GitHub(null).create("x", "", true); check(false, "needs a key"); } catch (GitHub.Refused e) { check(e.code == 404, "no key"); }
+        check(new GitHub("tok").create("Mon-App", "Une  app\nà « moi »", true).equals("https://github.com/Vollab0/Mon-App"), "its address");
+        JSONObject made = new JSONObject(posted);
+        check(made.getBoolean("private") && made.getBoolean("auto_init") && made.getString("description").equals("Une app à « moi »"), posted);
+        try { new GitHub("tok").create("Taken", "", false); check(false, "already there"); } catch (GitHub.Refused e) { check(e.code == 422, "422"); }
+        check(GitHub.slug("  Mon App préférée !! ").equals("Mon-App-preferee") && GitHub.slug("Cœur/2.0").equals("Coeur-2.0") && GitHub.slug("🎉").isEmpty() && GitHub.slug("..").isEmpty(), "names: " + GitHub.slug("Cœur/2.0"));
+
         // real answer of GitHub
         releases.put("Gym", new JSONArray(new String(Files.readAllBytes(Path.of("test/releases.json")), StandardCharsets.UTF_8)));
         try { c.refresh(new GitHub(null), true, false, i -> {}); } catch (IOException e) { /* its files are not served here */ }
@@ -174,6 +182,12 @@ public final class Tests {
             if (path.startsWith("/web/") || path.startsWith("/api/asset/")) {
                 if (path.startsWith("/api/asset/") && !known) { send(x, 404, new byte[0]); return; }
                 x.getResponseHeaders().add("Location", cdn + "/dl/" + last); send(x, 302, new byte[0]); return;
+            }
+            if (x.getRequestMethod().equals("POST")) {
+                if (!known) { send(x, 404, new byte[0]); return; }
+                posted = new String(x.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+                String name = new JSONObject(posted).getString("name");
+                send(x, name.equals("Taken") ? 422 : 201, new JSONObject().put("html_url", "https://github.com/Vollab0/" + name).toString().getBytes(StandardCharsets.UTF_8)); return;
             }
             JSONArray out = new JSONArray();
             if (path.equals("/api/user/repos") || path.equals("/api/users/Vollab0/repos")) { for (JSONObject r : repos.values()) if (!r.getBoolean("private") || path.equals("/api/user/repos")) out.put(r); }

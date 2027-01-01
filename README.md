@@ -20,7 +20,8 @@ what has a newer version, then install or update in one tap. Android 12 or later
 - **Nothing to register.** Any repository whose latest release holds an `.apk` appears by itself. Name, icon, version and minimum Android come from the APK, the screenshots from the README, and what is new from the release notes.
 - **Updates**: looked for when the app opens and about four times a day, with a notification. "Tout mettre à jour" does them all.
 - **Checks**: the file must match the SHA-256 given by GitHub, and the key must be the one of the installed version.
-- **Private repositories**: optional, with a read-only GitHub key. It is encrypted on the phone and only sent to `api.github.com`.
+- **Private repositories**: optional, with a GitHub key limited to reading. It is encrypted on the phone and only sent to `api.github.com`.
+- **New app**: creates a GitHub repository (name, description, private or public) without leaving the store.
 - **The store updates itself** the same way, from the releases of this repository.
 
 ## Building

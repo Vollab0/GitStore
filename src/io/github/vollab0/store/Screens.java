@@ -32,9 +32,10 @@ import java.util.Locale;
 /** Builds the pages. Knows nothing of the network nor of the installer, so that they can be drawn on a computer too. */
 final class Screens {
     interface Host {
-        void refresh(); void settings(); void back(); void open(Item a); void tab(int t); void updateAll();
+        void refresh(); void settings(); void back(); void open(Item a, View card); void tab(int t); void updateAll();
         void install(Item a); void cancel(Item a); void launch(Item a); void uninstall(Item a); void web(String url);
-        void picture(Bitmap b); void saveKey(EditText field, TextView answer); void forgetKey(); void notify(boolean on); void history(Item a);
+        void picture(ImageView from, Bitmap b); void saveKey(EditText field, TextView answer); void forgetKey(); void notify(boolean on); void history(Item a);
+        void newApp(); void create(EditText name, EditText about, Pill go, TextView answer, View plan); void copy(String text);
     }
 
     final Context c;
@@ -47,6 +48,8 @@ final class Screens {
     static final java.util.Map<String, Bitmap> icons = new java.util.HashMap<>();
     /** What follows a download, without building the page again. */
     private final List<Runnable> live = new ArrayList<>();
+    /** The screenshots on show, some of them still empty. */
+    private final List<ImageView> strip = new ArrayList<>();
 
     Screens(Context c, Model m, Host host) {
         this.c = c; this.m = m; this.host = host;
@@ -56,7 +59,7 @@ final class Screens {
     }
 
     void tick() { for (Runnable r : live) r.run(); }
-    void forget() { live.clear(); }
+    void forget() { live.clear(); strip.clear(); }
 
     // Home
 
@@ -72,27 +75,29 @@ final class Screens {
         names.addView(status, wide(0, 2));
         head.addView(names, new LinearLayout.LayoutParams(0, -2, 1));
         View again = round(R.drawable.refresh, "Vérifier maintenant", v -> host.refresh());
-        if (m.looking) again.setAlpha(.45f);
+        again.setTag("again");
+        if (m.looking) Motion.spin(again);
         head.addView(again, side(8));
         head.addView(round(R.drawable.tune, "Réglages", v -> host.settings()), side(8));
-        page.addView(head, wide(0, 0));
+        page.addView(key("head", head), wide(0, 0));
 
         List<Item> updates = m.updates();
-        if (updates.size() > 1) page.addView(banner(updates), wide(0, 20));
+        if (updates.size() > 1) page.addView(key("banner", banner(updates)), wide(0, 20));
 
         int here = 0;
         for (Item a : m.items) if (m.installed.containsKey(a.pkg)) here++;
-        if (!m.items.isEmpty()) page.addView(tabs(tab, m.items.size(), here, updates.size()), wide(0, 20));
+        if (!m.items.isEmpty()) page.addView(key("tabs", tabs(tab, m.items.size(), here, updates.size())), wide(0, 20));
 
         int shown = 0;
         for (Item a : m.items) {
             if (tab == 1 && !m.installed.containsKey(a.pkg) || tab == 2 && !updates.contains(a)) continue;
-            page.addView(appCard(a), wide(0, shown++ == 0 ? 16 : 12));
+            page.addView(key("app:" + a.pkg, appCard(a)), wide(0, shown++ == 0 ? 16 : 12));
         }
-        if (shown == 0) page.addView(empty(tab), wide(0, 48));
+        if (shown == 0) page.addView(key("empty" + tab + m.looking, empty(tab)), wide(0, 48));
 
-        if (m.keyRefused) page.addView(hint("Ta clé GitHub n'est plus acceptée", "Elle a sans doute expiré. Remplace-la pour suivre tes dépôts privés."), wide(0, 12));
-        else if (!m.signedIn && !m.items.isEmpty() && tab == 0) page.addView(hint("Ajouter tes dépôts privés", "Comme Band 10, avec une clé GitHub."), wide(0, 12));
+        if (tab == 0 && !m.items.isEmpty()) page.addView(key("new", hint(R.drawable.plus, "Créer une nouvelle app", "Un nouveau dépôt GitHub, sans quitter GitStore.", v -> host.newApp())), wide(0, 12));
+        if (m.keyRefused) page.addView(key("hint", hint(R.drawable.lock, "Ta clé GitHub n'est plus acceptée", "Elle a sans doute expiré. Remplace-la pour suivre tes dépôts privés.", v -> host.settings())), wide(0, 12));
+        else if (!m.signedIn && !m.items.isEmpty() && tab == 0) page.addView(key("hint", hint(R.drawable.lock, "Ajouter tes dépôts privés", "Comme Band 10, avec une clé GitHub.", v -> host.settings())), wide(0, 12));
         return page;
     }
 
@@ -118,7 +123,8 @@ final class Screens {
     }
 
     private View tabs(int tab, int all, int here, int updates) {
-        LinearLayout t = row();
+        Selector t = new Selector(c, tab);
+        t.setGravity(Gravity.CENTER_VERTICAL); t.setBaselineAligned(false);
         t.setBackground(shape(R.color.soft, 0, 24));
         t.setPadding(px(4), px(4), px(4), px(4));
         String[] names = {"Toutes", "Installées", "À mettre à jour"};
@@ -129,7 +135,6 @@ final class Screens {
             one.setAutoSizeTextTypeUniformWithConfiguration(9, 14, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
             one.setPadding(px(4), 0, px(4), 0);
             one.setSelected(i == tab);
-            if (i == tab) one.setBackground(shape(R.color.card, 0, 20));
             int n = i;
             one.setOnClickListener(v -> host.tab(n));
             t.addView(one, new LinearLayout.LayoutParams(0, px(42), new float[]{.85f, 1.05f, 1.5f}[i]));
@@ -138,7 +143,7 @@ final class Screens {
     }
 
     private View appCard(Item a) {
-        LinearLayout card = card(v -> host.open(a));
+        LinearLayout card = card(v -> host.open(a, v));
         LinearLayout top = row();
         top.addView(icon(a, 54));
         LinearLayout names = column(0, 0, 0, 0);
@@ -177,6 +182,7 @@ final class Screens {
     /** The button that says what can be done now, and how it is going. */
     private Pill action(Item a) {
         Pill p = new Pill(c);
+        p.setTag("pill");
         Model.Installed i = m.installed.get(a.pkg);
         Model.State s = m.state(a);
         if (m.work.containsKey(a.pkg)) {
@@ -225,10 +231,10 @@ final class Screens {
         return e;
     }
 
-    private View hint(String title, String more) {
-        LinearLayout h = card(v -> host.settings());
+    private View hint(int glyph, String title, String more, View.OnClickListener does) {
+        LinearLayout h = card(does);
         h.setOrientation(LinearLayout.HORIZONTAL); h.setGravity(Gravity.CENTER_VERTICAL);
-        h.addView(glyph(R.drawable.lock, R.color.mute, 24));
+        h.addView(glyph(glyph, R.color.mute, 24));
         LinearLayout t = column(0, 0, 0, 0);
         t.addView(words(title, 16, true, R.color.text));
         t.addView(words(more, 14, false, R.color.mute), wide(0, 1));
@@ -240,10 +246,11 @@ final class Screens {
 
     // One app
 
-    /** @param pictures null while they load */
+    /** @param pictures null while their number is unknown, with empty places for those still on their way */
     View app(Item a, List<Bitmap> pictures, boolean allNotes) {
         LinearLayout page = column(0, 12, 0, 32);
         page.addView(round(R.drawable.back, "Retour", v -> host.back()), at(20, 0));
+        page.getChildAt(0).setTag("back");
         Model.Installed i = m.installed.get(a.pkg);
         Model.State s = m.state(a);
 
@@ -256,7 +263,7 @@ final class Screens {
         names.addView(version(a), wide(0, 2));
         LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(0, -2, 1); np.leftMargin = px(18);
         head.addView(names, np);
-        page.addView(head, wide(20, 18));
+        page.addView(key("head", head), wide(20, 18));
 
         LinearLayout buttons = row();
         Pill main = action(a);
@@ -268,15 +275,15 @@ final class Screens {
             LinearLayout.LayoutParams op = new LinearLayout.LayoutParams(-2, px(54)); op.leftMargin = px(10);
             buttons.addView(open, op);
         }
-        page.addView(buttons, wide(20, 16));
+        page.addView(key("buttons", buttons), wide(20, 16));
 
         String error = m.errors.get(a.pkg);
-        if (error != null) page.addView(words(error, 15, false, R.color.bad), wide(20, 12));
+        if (error != null) page.addView(key("error", words(error, 15, false, R.color.bad)), wide(20, 12));
         if (s == Model.State.OTHER_KEY) {
             LinearLayout w = card(null);
             w.addView(words("La version installée vient d'une autre source", 16, true, R.color.text));
             w.addView(words("Elle n'est pas signée avec la même clé que celle de GitHub, donc Android refuse la mise à jour. Il faut la désinstaller, puis l'installer d'ici. Ses données seront effacées : exporte-les avant si l'app le permet.", 14, false, R.color.mute), wide(0, 4));
-            page.addView(w, wide(20, 16));
+            page.addView(key("other", w), wide(20, 16));
         }
 
         LinearLayout facts = row();
@@ -285,16 +292,16 @@ final class Screens {
         facts.addView(fact(size(a.size), "Taille"), new LinearLayout.LayoutParams(0, -2, 1));
         facts.addView(fact(DateFormat.getDateInstance(DateFormat.SHORT, Locale.FRANCE).format(new Date(a.date)), "Publiée"), new LinearLayout.LayoutParams(0, -2, 1));
         facts.addView(fact(android(a.minSdk).replace("Android ", "") + "+", "Android"), new LinearLayout.LayoutParams(0, -2, 1));
-        page.addView(facts, wide(16, 20));
+        page.addView(key("facts", facts), wide(16, 20));
 
-        if (pictures != null && !pictures.isEmpty()) page.addView(pictures(a, pictures), wide(0, 22));
+        if (pictures == null || !pictures.isEmpty()) page.addView(pictures(a, pictures), wide(0, 22));
 
         if (!a.about.isEmpty()) {
-            page.addView(heading("À propos"), wide(20, 24));
-            page.addView(words(a.about, 15, false, R.color.mute), wide(20, 4));
+            page.addView(key("about", heading("À propos")), wide(20, 24));
+            page.addView(key("about2", words(a.about, 15, false, R.color.mute)), wide(20, 4));
         }
 
-        page.addView(heading("Nouveautés"), wide(20, 24));
+        page.addView(key("news", heading("Nouveautés")), wide(20, 24));
         int n = 0;
         boolean since = true;
         for (Item.Release r : a.releases) {
@@ -304,10 +311,10 @@ final class Screens {
             LinearLayout line = row();
             line.addView(words(r.version, 16, true, i != null && since && s == Model.State.UPDATE ? R.color.accent : R.color.text), new LinearLayout.LayoutParams(0, -2, 1));
             line.addView(words(ago(r.date), 13, false, R.color.mute));
-            page.addView(line, wide(20, n == 1 ? 8 : 16));
-            page.addView(words(r.notes.isEmpty() ? "Pas de détail pour cette version." : r.notes, 15, false, R.color.mute), wide(20, 2));
+            page.addView(key("v" + r.version, line), wide(20, n == 1 ? 8 : 16));
+            page.addView(key("n" + r.version, words(r.notes.isEmpty() ? "Pas de détail pour cette version." : r.notes, 15, false, R.color.mute)), wide(20, 2));
         }
-        if (!allNotes && a.releases.size() > 3) page.addView(link("Voir tout l'historique", v -> host.history(a)), at(20, 6));
+        if (!allNotes && a.releases.size() > 3) page.addView(key("all", link("Voir tout l'historique", v -> host.history(a))), at(20, 6));
 
         LinearLayout end = card(null);
         end.setPadding(px(18), px(4), px(18), px(4));
@@ -317,7 +324,7 @@ final class Screens {
             out.setTextColor(c.getColor(R.color.bad));
             end.addView(out, wide(0, 0));
         }
-        page.addView(end, wide(20, 26));
+        page.addView(key("end", end), wide(20, 26));
         return page;
     }
 
@@ -329,30 +336,57 @@ final class Screens {
         return f;
     }
 
+    /** A screenshot has arrived: it takes its place without moving the page. */
+    void fill(int n, Bitmap b) {
+        if (n >= strip.size()) return;
+        ImageView v = strip.get(n);
+        Motion.calm(v);
+        int from = v.getLayoutParams().width, to = put(v, b);
+        v.setAlpha(1f);
+        if (!Motion.on()) { v.getLayoutParams().width = to; v.requestLayout(); return; }
+        v.setImageAlpha(0);
+        v.setScaleX(.95f); v.setScaleY(.95f);
+        v.animate().scaleX(1).scaleY(1).setDuration(380).setInterpolator(Motion.SOFT);
+        android.animation.ValueAnimator show = android.animation.ValueAnimator.ofFloat(0, 1);
+        show.setDuration(380); show.setInterpolator(Motion.SOFT);
+        show.addUpdateListener(x -> {
+            float k = (float) x.getAnimatedValue();
+            v.setImageAlpha((int) (255 * k));
+            if (from != to) { v.getLayoutParams().width = Math.round(from + (to - from) * k); v.requestLayout(); }
+        });
+        show.start();
+    }
+
+    /** Fits a screenshot in its frame and answers the width it needs. */
+    private int put(ImageView v, Bitmap b) {
+        int h = px(300), w = Math.round(h * (float) b.getWidth() / b.getHeight());
+        w = Math.min(px(300), Math.max(w, Math.round(h * .46f))); // very tall: its top is enough here
+        float k = b.getWidth() > b.getHeight() ? Math.min((float) w / b.getWidth(), (float) h / b.getHeight()) : (float) w / b.getWidth();
+        android.graphics.Matrix fit = new android.graphics.Matrix();
+        fit.setScale(k, k);
+        if (k * b.getHeight() < h) fit.postTranslate((w - k * b.getWidth()) / 2, (h - k * b.getHeight()) / 2);
+        v.setImageBitmap(b);
+        v.setImageMatrix(fit);
+        v.setOnClickListener(x -> host.picture(v, b));
+        return w;
+    }
+
     private View pictures(Item a, List<Bitmap> pictures) {
         HorizontalScrollView s = new HorizontalScrollView(c);
         s.setTag("pictures"); s.setHorizontalScrollBarEnabled(false); s.setClipToPadding(false); s.setPadding(px(20), 0, px(20), 0);
         LinearLayout r = new LinearLayout(c);
-        int n = 0;
-        for (Bitmap b : pictures) {
+        for (int n = 0; n < (pictures == null ? 3 : pictures.size()); n++) {
+            Bitmap b = pictures == null ? null : pictures.get(n);
             ImageView v = new ImageView(c);
-            int h = px(300), w = Math.round(h * (float) b.getWidth() / b.getHeight());
-            if (w < h * .46f) w = Math.round(h * .46f); // very tall: its top is enough here
-            if (w > px(300)) { w = px(300); }
-            v.setImageBitmap(b);
             v.setScaleType(ImageView.ScaleType.MATRIX);
-            float k = b.getWidth() > b.getHeight() ? Math.min((float) w / b.getWidth(), (float) h / b.getHeight()) : (float) w / b.getWidth();
-            android.graphics.Matrix fit = new android.graphics.Matrix();
-            fit.setScale(k, k);
-            if (k * b.getHeight() < h) fit.postTranslate((w - k * b.getWidth()) / 2, (h - k * b.getHeight()) / 2);
-            v.setImageMatrix(fit);
             v.setBackground(shape(R.color.card, R.color.line, 18));
             clip(v, 18);
-            v.setContentDescription("Capture " + (n + 1) + " de " + a.label);
-            v.setOnClickListener(x -> host.picture(b));
-            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(w, h);
-            if (n++ > 0) p.leftMargin = px(10);
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(px(138), px(300));
+            if (n > 0) p.leftMargin = px(10);
             r.addView(v, p);
+            v.setContentDescription("Capture " + (n + 1) + " de " + a.label);
+            strip.add(v);
+            if (b == null) Motion.pulse(v); else p.width = put(v, b);
         }
         s.addView(r);
         return s;
@@ -391,8 +425,8 @@ final class Screens {
             out.setTextColor(c.getColor(R.color.bad));
             k.addView(out, wide(0, 4));
         } else {
-            k.addView(words(m.keyRefused ? "GitHub n'accepte plus ta clé. Crées-en une nouvelle :" : "Pour voir les apps de tes dépôts privés, comme Band 10, il faut une clé GitHub en lecture seule :", 15, false, m.keyRefused ? R.color.bad : R.color.mute), wide(0, 4));
-            String[] steps = {"Ouvre la page de création sur GitHub.", "Dans « Repository access », choisis tes dépôts privés ou « All repositories ».", "Dans les permissions, vérifie « Contents » en lecture seule (Read-only).", "Crée la clé, copie-la et colle-la ici."};
+            k.addView(words(m.keyRefused ? "GitHub n'accepte plus ta clé. Crées-en une nouvelle :" : "Pour voir les apps de tes dépôts privés, comme Band 10, il faut une clé GitHub :", 15, false, m.keyRefused ? R.color.bad : R.color.mute), wide(0, 4));
+            String[] steps = {"Ouvre la page de création sur GitHub.", "Dans « Repository access », choisis tes dépôts privés ou « All repositories ».", "Dans les permissions, vérifie « Contents » en lecture seule (Read-only).", "Pour créer des dépôts depuis GitStore, prends « All repositories » et ajoute « Repository creation » (Read and write). Ce droit ne permet pas d'en supprimer.", "Crée la clé, copie-la et colle-la ici."};
             for (int i = 0; i < steps.length; i++) {
                 LinearLayout l = row();
                 l.setGravity(Gravity.TOP);
@@ -403,13 +437,9 @@ final class Screens {
             Pill go = new Pill(c).look("Créer la clé sur GitHub", false);
             go.setOnClickListener(v -> host.web(NEW_KEY));
             k.addView(go, wide(0, 12));
-            EditText field = new EditText(c);
-            field.setHint("Colle la clé ici"); field.setHintTextColor(c.getColor(R.color.mute)); field.setTextColor(c.getColor(R.color.text));
-            field.setTypeface(text); field.setTextSize(16); field.setSingleLine(true);
+            EditText field = field("Colle la clé ici");
             field.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
             field.setTransformationMethod(PasswordTransformationMethod.getInstance()); field.setTypeface(text);
-            field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
-            field.setBackground(shape(R.color.bg, R.color.line, 16)); field.setPadding(px(16), 0, px(16), 0); field.setMinHeight(px(52));
             k.addView(field, wide(0, 8));
             TextView answer = words("", 14, false, R.color.bad);
             answer.setVisibility(View.GONE); answer.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
@@ -425,9 +455,123 @@ final class Screens {
         return page;
     }
 
+    // A new app
+
+    View create() {
+        LinearLayout page = column(20, 12, 20, 32);
+        page.addView(round(R.drawable.back, "Retour", v -> host.back()), at(0, 0));
+        TextView title = words("Nouvelle app", 30, true, R.color.text);
+        title.setAccessibilityHeading(true);
+        page.addView(title, wide(0, 16));
+
+        LinearLayout k = card(null);
+        k.setPadding(px(18), px(16), px(18), px(16));
+        k.addView(words("Nom", 16, true, R.color.text));
+        EditText name = field("Mon app");
+        name.setId(R.id.field_name);
+        name.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_CAP_WORDS);
+        name.setTypeface(text);
+        k.addView(name, wide(0, 8));
+        TextView where = words("", 13, false, R.color.mute);
+        k.addView(where, wide(0, 6));
+        k.addView(words("Description", 16, true, R.color.text), wide(0, 16));
+        EditText about = field("Ce que fait l'app, en une phrase");
+        about.setId(R.id.field_about);
+        about.setSingleLine(false); about.setMaxLines(5); about.setPadding(px(16), px(14), px(16), px(14)); about.setGravity(Gravity.TOP); about.setMinLines(2);
+        about.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        about.setTypeface(text);
+        about.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(350)}); // GitHub's own limit
+        k.addView(about, wide(0, 8));
+
+        k.addView(words("Visibilité", 16, true, R.color.text), wide(0, 16));
+        TextView who = words("", 13, false, R.color.mute);
+        Runnable explain = () -> who.setText(m.draftSecret ? "Toi seul peux voir le code. Pour la voir ici, ta clé doit avoir accès à tous tes dépôts." : "Tout le monde peut voir le code et télécharger l'app.");
+        Selector s = new Selector(c, m.draftSecret ? 0 : 1);
+        s.setGravity(Gravity.CENTER_VERTICAL);
+        s.setBackground(shape(R.color.soft, 0, 24)); s.setPadding(px(4), px(4), px(4), px(4));
+        String[] choices = {"Privé", "Public"};
+        for (int i = 0; i < 2; i++) {
+            TextView one = words(choices[i], 14, true, R.color.mute);
+            one.setGravity(Gravity.CENTER);
+            one.setSelected(m.draftSecret == (i == 0));
+            int n = i;
+            one.setOnClickListener(v -> {
+                if (m.draftSecret == (n == 0)) return;
+                m.draftSecret = n == 0; s.choose(n); explain.run();
+                for (int x = 0; x < 2; x++) s.getChildAt(x).setSelected(x == n);
+            });
+            s.addView(one, new LinearLayout.LayoutParams(0, px(42), 1));
+        }
+        explain.run();
+        k.addView(s, wide(0, 8));
+        k.addView(who, wide(0, 6));
+        page.addView(k, wide(0, 16));
+
+        TextView answer = words("", 14, false, R.color.bad);
+        answer.setVisibility(View.GONE); answer.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        Pill go = new Pill(c).look(m.signedIn && !m.keyRefused ? "Créer le dépôt" : "Continuer sur GitHub", true);
+        Pill plan = new Pill(c).look("Continuer sur GitHub", false);
+        plan.setVisibility(View.GONE);
+        plan.setOnClickListener(v -> host.web(draft(name, about)));
+        go.setOnClickListener(v -> { if (m.signedIn && !m.keyRefused) host.create(name, about, go, answer, plan); else host.web(draft(name, about)); });
+        page.addView(go, new LinearLayout.LayoutParams(-1, px(56)));
+        ((LinearLayout.LayoutParams) go.getLayoutParams()).topMargin = px(12);
+        page.addView(answer, wide(4, 8));
+        page.addView(plan, wide(0, 4));
+        if (!m.signedIn || m.keyRefused) page.addView(words("Sans clé GitHub, la page de création s'ouvre déjà remplie : il reste à appuyer sur « Create repository ». Pour tout faire d'ici, ajoute une clé dans les réglages.", 14, false, R.color.mute), wide(4, 6));
+
+        Runnable check = () -> {
+            String slug = GitHub.slug(name.getText().toString());
+            where.setText("github.com/" + GitHub.OWNER + "/" + (slug.isEmpty() ? "…" : slug));
+            go.setEnabled(!slug.isEmpty()); go.setAlpha(slug.isEmpty() ? .5f : 1);
+        };
+        name.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence x, int a, int b, int d) {}
+            @Override public void onTextChanged(CharSequence x, int a, int b, int d) {}
+            @Override public void afterTextChanged(android.text.Editable e) { check.run(); }
+        });
+        check.run();
+        return page;
+    }
+
+    /** GitHub's own page, already filled in. */
+    private String draft(EditText name, EditText about) {
+        return new android.net.Uri.Builder().scheme("https").authority("github.com").path("new").appendQueryParameter("owner", GitHub.OWNER)
+                .appendQueryParameter("name", GitHub.slug(name.getText().toString())).appendQueryParameter("description", about.getText().toString().trim())
+                .appendQueryParameter("visibility", m.draftSecret ? "private" : "public").build().toString();
+    }
+
+    View created(String url) {
+        LinearLayout page = column(20, 12, 20, 32);
+        page.addView(round(R.drawable.back, "Retour", v -> host.back()), at(0, 0));
+        TextView title = words("C'est créé", 30, true, R.color.text);
+        title.setAccessibilityHeading(true);
+        page.addView(key("title", title), wide(0, 16));
+        page.addView(key("url", words(url.replace("https://", ""), 16, true, R.color.accent)), wide(0, 6));
+        page.addView(key("more", words("Ton dépôt est prêt, avec un README. L'app apparaîtra dans GitStore dès sa première release avec un fichier APK.", 15, false, R.color.mute)), wide(0, 10));
+        Pill copy = new Pill(c).look("Copier le lien", true), open = new Pill(c).look("Voir sur GitHub", false);
+        copy.setOnClickListener(v -> host.copy(url));
+        open.setOnClickListener(v -> host.web(url));
+        page.addView(key("copy", copy), new LinearLayout.LayoutParams(-1, px(56)));
+        ((LinearLayout.LayoutParams) copy.getLayoutParams()).topMargin = px(18);
+        page.addView(key("open", open), new LinearLayout.LayoutParams(-1, px(56)));
+        return page;
+    }
+
     // Bricks
 
+    private EditText field(String hint) {
+        EditText f = new EditText(c);
+        f.setHint(hint); f.setHintTextColor(c.getColor(R.color.mute)); f.setTextColor(c.getColor(R.color.text));
+        f.setTypeface(text); f.setTextSize(16); f.setSingleLine(true);
+        f.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        f.setBackground(shape(R.color.bg, R.color.line, 16)); f.setPadding(px(16), 0, px(16), 0); f.setMinHeight(px(52));
+        return f;
+    }
+
     int px(float v) { return Math.round(v * dp); }
+
+    private static View key(String name, View v) { v.setTag(name); return v; }
 
     private LinearLayout row() { LinearLayout l = new LinearLayout(c); l.setGravity(Gravity.CENTER_VERTICAL); l.setBaselineAligned(false); return l; }
 
@@ -473,7 +617,7 @@ final class Screens {
         LinearLayout l = column(18, 16, 14, 16);
         GradientDrawable g = shape(R.color.card, R.color.line, 26);
         if (does == null) l.setBackground(g);
-        else { l.setBackground(new RippleDrawable(ColorStateList.valueOf(0x22808080), g, null)); l.setOnClickListener(does); }
+        else { l.setBackground(new RippleDrawable(ColorStateList.valueOf(0x22808080), g, null)); l.setOnClickListener(does); Motion.press(l); }
         return l;
     }
 
@@ -484,6 +628,7 @@ final class Screens {
         v.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33808080), g, null));
         v.setContentDescription(says);
         v.setOnClickListener(does);
+        Motion.press(v);
         return v;
     }
 

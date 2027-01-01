@@ -72,6 +72,22 @@ public final class Preview {
             sp.setUiMode(p[1].equals("night") ? 0x21 : 0x11);
             RenderSession s = bridge.createSession(sp);
             if (!s.getResult().isSuccess()) { System.err.println(s.getResult().getErrorMessage()); if (s.getResult().getException() != null) s.getResult().getException().printStackTrace(); System.exit(1); }
+            if (scene.startsWith("film")) { // the same page at different moments, side by side
+                int[] moments = {0, 60, 130, 220, 330, 700};
+                java.awt.image.BufferedImage strip = new java.awt.image.BufferedImage((w / 2 + 10) * moments.length, h / 2, java.awt.image.BufferedImage.TYPE_INT_RGB);
+                long t = 1_000_000_000L;
+                java.util.function.LongConsumer at = n -> { s.setSystemBootTimeNanos(n); s.setSystemTimeNanos(n); s.setElapsedFrameTimeNanos(n); s.executeCallbacks(n); s.render(true); };
+                at.accept(t);
+                int k = 0;
+                t += 20_000_000L; // the scene starts by itself
+                for (int ms = 0; ms <= 700; ms += 10) {
+                    at.accept(t + ms * 1_000_000L);
+                    if (k < moments.length && ms == moments[k]) try (RecyclableImage i = s.getRecyclableImage()) { strip.createGraphics().drawImage(i.getCopy().getScaledInstance(w / 2, h / 2, java.awt.Image.SCALE_SMOOTH), k++ * (w / 2 + 10), 0, null); }
+                }
+                javax.imageio.ImageIO.write(strip, "png", new File(out, scene + ".png"));
+                s.dispose();
+                continue;
+            }
             try (RecyclableImage i = s.getRecyclableImage()) { javax.imageio.ImageIO.write(i.getCopy(), "png", new File(out, String.join("-", p) + ".png")); }
             s.dispose();
         }
@@ -142,12 +158,48 @@ public final class Preview {
             List<Bitmap> pics = new ArrayList<>();
             File[] f = new File(shots, "pictures").listFiles();
             if (f != null) { Arrays.sort(f); for (File x : f) pics.add(picture(x)); }
-            View v = scene.equals("settings") || scene.equals("signed") ? s.settings() : scene.startsWith("app") ? s.app(m.items.get(scene.equals("app2") ? 2 : scene.equals("app3") ? 3 : 1), pics, false) : s.home(scene.equals("updates") || scene.equals("none") ? 2 : 0);
+            View v = scene.equals("created") ? s.created("https://github.com/Vollab0/Liste-de-courses") : scene.startsWith("create") ? s.create() : scene.equals("settings") || scene.equals("signed") ? s.settings() : scene.startsWith("app") ? s.app(m.items.get(scene.equals("app2") ? 2 : scene.equals("app3") ? 3 : 1), pics, false) : s.home(scene.equals("updates") || scene.equals("none") ? 2 : 0);
+            if (scene.startsWith("film")) { film(c, m, s, pics); return; }
+            if (scene.equals("create")) { ((EditText) v.findViewById(R.id.field_name)).setText("Liste de courses"); ((EditText) v.findViewById(R.id.field_about)).setText("Une liste partagée, qui se trie par rayon."); }
             if (!scene.startsWith("pull")) { addView(v, new FrameLayout.LayoutParams(-1, -2)); return; }
             android.widget.ScrollView scroll = new android.widget.ScrollView(c);
             scroll.addView(v);
             pull = new Pull(c, scroll, () -> asked++);
             addView(pull, new FrameLayout.LayoutParams(-1, 1700));
+        }
+
+        android.widget.ScrollView scroll; Runnable then;
+        /** What is on show first, then what the film is about. */
+        void film(Context c, Model m, Screens s, List<Bitmap> pics) {
+            scroll = new android.widget.ScrollView(c); scroll.setFillViewport(true);
+            addView(scroll, new FrameLayout.LayoutParams(-1, 1744));
+            if (scene.equals("filmtabs")) { scroll.addView(s.home(0)); then = () -> Motion.swap(scroll, (android.view.ViewGroup) s.home(2), 1, false); }
+            if (scene.equals("filmstart")) then = () -> Motion.swap(scroll, (android.view.ViewGroup) s.home(0), 0, true);
+            if (scene.equals("filmdone")) { scroll.addView(s.home(2)); then = () -> { have(m, "app.seances", 22, "2.2.0"); Motion.swap(scroll, (android.view.ViewGroup) s.home(2), 0, false); }; }
+            if (scene.equals("filmnone")) { scroll.addView(s.app(m.items.get(3), null, false)); then = () -> Motion.swap(scroll, (android.view.ViewGroup) s.app(m.items.get(3), new ArrayList<>(), false), 0, false); }
+            if (scene.equals("filmpics")) { scroll.addView(s.app(m.items.get(1), new ArrayList<>(Collections.nCopies(4, (Bitmap) null)), false)); then = () -> { for (int i = 0; i < 3; i++) { int n = i; later(1 + i * 90, () -> s.fill(n, pics.get(n == 2 ? 3 : n))); } }; }
+            if (scene.equals("filmopen")) { scroll.addView(s.home(0)); then = () -> {
+                View card = scroll.findViewWithTag("app:app.seances");
+                android.widget.ScrollView page = new android.widget.ScrollView(c); page.setBackgroundColor(c.getColor(R.color.bg)); page.addView(s.app(m.items.get(1), pics, false));
+                addView(page, new FrameLayout.LayoutParams(-1, 1744));
+                page.measure(View.MeasureSpec.makeMeasureSpec(824, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(1744, View.MeasureSpec.EXACTLY)); page.layout(0, 56, 824, 1800);
+                Motion.unfold(page, new float[]{card.getLeft(), card.getTop(), card.getRight(), card.getBottom()}, 52, true, null);
+            }; }
+            later(1, then);
+            android.animation.ValueAnimator frames = android.animation.ValueAnimator.ofInt(0, 1); // what the system does before each frame
+            frames.setDuration(100).setRepeatCount(-1);
+            frames.addUpdateListener(x -> {
+                if (!scroll.isAttachedToWindow() || scroll.getWidth() == 0) return;
+                for (int i = 0; i < getChildCount(); i++) { View v = getChildAt(i); v.measure(View.MeasureSpec.makeMeasureSpec(824, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(1744, View.MeasureSpec.EXACTLY)); v.layout(0, 56, 824, 1800); }
+                getViewTreeObserver().dispatchOnPreDraw();
+            });
+            frames.start();
+        }
+        /** Handlers do not run here, animations do. */
+        static void later(long ms, Runnable does) {
+            android.animation.ValueAnimator a = android.animation.ValueAnimator.ofFloat(0, 1);
+            a.addListener(new android.animation.AnimatorListenerAdapter() { @Override public void onAnimationEnd(android.animation.Animator x) { does.run(); } });
+            a.setDuration(ms).start();
         }
 
         Pull pull; int asked; boolean played;
@@ -175,7 +227,7 @@ public final class Preview {
     static Model model() {
         Model m = new Model();
         m.sdk = 36; m.version = "1.0.0"; m.checked = System.currentTimeMillis() - 3 * 60_000;
-        m.signedIn = !scene.equals("settings") && !scene.equals("public");
+        m.signedIn = !scene.equals("settings") && !scene.equals("createnokey") && !scene.equals("public");
         if (scene.equals("first")) { m.looking = true; m.signedIn = false; m.checked = 0; return m; }
         if (scene.equals("offline")) { m.trouble = "Pas de connexion à GitHub."; return m; }
         long h = 3600_000, now = System.currentTimeMillis();
